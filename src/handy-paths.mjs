@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 import { recordingsDirError } from './errors.mjs';
 
@@ -20,8 +20,17 @@ import { recordingsDirError } from './errors.mjs';
 
 const BUNDLE_DIR_NAMES = ['com.pais.handy', 'Handy'];
 
+/**
+ * Paths are joined with the rules of the platform being asked about, not of the
+ * machine running the code. The two are the same in production, but the
+ * `platform` option exists so one machine can answer for another, and joining
+ * with the host's separator would make that answer wrong (`\home\x` for Linux).
+ */
+const joinFor = (platform) => (platform === 'win32' ? win32.join : posix.join);
+
 /** Ordered list of app-data directories to probe on this platform. */
 export function appDataCandidates({ platform = process.platform, env = process.env, home = homedir() } = {}) {
+  const join = joinFor(platform);
   const bases = [];
 
   if (platform === 'darwin') {
@@ -44,7 +53,8 @@ export function appDataCandidates({ platform = process.platform, env = process.e
 }
 
 /** The same list, as the `recordings/` paths that are actually being tested. */
-export function recordingsDirCandidates(options) {
+export function recordingsDirCandidates(options = {}) {
+  const join = joinFor(options.platform ?? process.platform);
   return appDataCandidates(options).map((dir) => join(dir, 'recordings'));
 }
 
