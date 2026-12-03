@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { readAuth } from '../src/auth.mjs';
 import { normalizeLanguage } from '../src/codex.mjs';
 import { loadConfig } from '../src/config.mjs';
+import { upstreamFetch } from '../src/http2.mjs';
 
 /**
  * Verification step 01: the endpoint reconnaissance, as a command.
@@ -57,7 +58,7 @@ async function attempt(label, { url, audio, filename, headers, language, timeout
   const startedAt = Date.now();
   let response;
   try {
-    response = await fetch(url, {
+    response = await upstreamFetch(url, {
       method: 'POST',
       headers,
       body: form,
@@ -71,7 +72,7 @@ async function attempt(label, { url, audio, filename, headers, language, timeout
 
   const body = await response.text();
   console.log(`\n── ${label}`);
-  console.log(`   status   ${response.status} ${response.statusText} in ${Date.now() - startedAt}ms`);
+  console.log(`   status   ${response.status} in ${Date.now() - startedAt}ms`);
   console.log(`   headers  ${JSON.stringify(Object.fromEntries(response.headers))}`);
   console.log(
     `   size     ${Buffer.byteLength(body, 'utf8')} bytes of ` +

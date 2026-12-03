@@ -60,9 +60,10 @@ not a bug. Pick the fastest local model (Parakeet V3) to keep the wasted time sm
 - Node ≥ 18.17. No dependencies, no build, no `npm install` — `fetch`, `FormData`, and `Blob` are
   global in modern Node, and the server is `node:http`.
 - Handy 0.9.5 or later, installed normally.
-- `codex login` completed on this machine with a ChatGPT account. The desktop app is **not**
-  required: the CLI writes the same `~/.codex/auth.json` with the same `tokens.*`, and the endpoint
-  authorises the account inside the token rather than the client that obtained it.
+- `codex login` completed on this machine with a ChatGPT account. The shim reads the CLI's
+  `~/.codex/auth.json`, but acceptance of that token by the undocumented transcription endpoint
+  is not established. A working desktop dictation session does not establish that a direct Node
+  request will work. See [desktop investigation](docs/desktop-dictation-investigation.md).
 
 ## Setting it up
 
@@ -135,6 +136,19 @@ will need changing when old client builds start being turned away, and that shou
 setting, not to code.
 
 ## Design decisions worth knowing before changing anything
+
+**HTTPS transcription uses Node's built-in HTTP/2 transport.** A controlled comparison on
+Windows received Cloudflare challenges over HTTP/1.1 and JSON responses over HTTP/2 with
+the same CLI credentials. HTTP/2 changes TLS negotiation and wire behavior as well as the
+HTTP version; this is observed compatibility, not a permanent guarantee from the endpoint.
+The shim and `scripts/probe.mjs` now use this transport automatically for HTTPS URLs. Plain
+HTTP custom providers still use fetch. No browser installation or new dependency is needed.
+
+The deadline includes connection setup, upload, response headers, and the complete body.
+Certificates are verified normally. Each request owns and closes its HTTP/2 session;
+redirects and HTTP/1.1 retries are not followed. Responses request identity encoding and are
+limited to 8 MiB; unexpected compression, incomplete responses, and transport failures produce
+the usual HTTP error for Handy's fallback. Existing auth rereads and recording guards remain.
 
 **`auth.json` is re-read on every request and never cached.** Codex rewrites the file when it
 refreshes the token; a value cached at startup goes stale with no event to notice. That is the
@@ -270,6 +284,7 @@ src/
   handy-paths.mjs  locates recordings/ per platform, by probing
   recording.mjs    picks the WAV and applies the three guards
   codex.mjs        the multipart request to the transcribe endpoint
+  http2.mjs        HTTPS HTTP/2 transport, with request-scoped cleanup and cancellation
   keepalive.mjs    the daily `codex login status`
   config.mjs       environment and .env parsing, strict about bad values
   log.mjs          logging, with transcripts redacted by default

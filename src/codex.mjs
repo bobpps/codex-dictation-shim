@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { recordingReadError, upstreamError, upstreamTimeoutError } from './errors.mjs';
+import { upstreamFetch } from './http2.mjs';
 
 /**
  * The one network call: the WAV goes to Codex's transcribe endpoint and comes
@@ -70,12 +71,16 @@ export function isBlockPage(status, contentType) {
 /** Default pause before the single retry of a block page. */
 export const BLOCK_RETRY_DELAY_MS = 750;
 
-function describeUpstreamStatus(status, contentType) {
+function describeUpstreamStatus(status, contentType, mitigation) {
+  if (mitigation === 'challenge') {
+    return 'Cloudflare returned a browser challenge (cf-mitigated: challenge). ' +
+      'The shim cannot complete browser challenges. Check network/VPN/proxy access; ' +
+      'logging in again is not a demonstrated fix for this response.';
+  }
   if (isBlockPage(status, contentType)) {
-    return (
-      'The bot-protection page in front of chatgpt.com refused the request, not the token. ' +
-      'This is usually transient; if it persists, run `node scripts/probe.mjs <wav> --compare` and check the response headers.'
-    );
+    return 'Access was denied with an HTML page, most likely the bot-protection page in front of chatgpt.com rather than the token. ' +
+      'This is not evidence against the token, and it is often transient; if it persists, ' +
+      'check network/proxy access to chatgpt.com or run `node scripts/probe.mjs <wav> --compare`.';
   }
   if (status === 401 || status === 403) {
     return 'The token was rejected. Run `codex login status`, then `codex login` if that does not help.';
@@ -111,7 +116,7 @@ export async function transcribe({
   timeoutMs,
   revealBodies = false,
   blockRetryDelayMs = BLOCK_RETRY_DELAY_MS,
-  fetchImpl = fetch,
+  fetchImpl = upstreamFetch,
   now = Date.now,
 }) {
   const form = new FormData();
@@ -197,7 +202,7 @@ export async function transcribe({
         );
       }
 
-      requestId = response.headers?.get?.('x-request-id') ?? null;
+      requestId = response.headers?.get?.('x-request-id') ?? response.headers?.get?.('x-oai-request-id') ?? null;
       contentType = response.headers?.get?.('content-type') ?? null;
 
       try {
@@ -236,7 +241,7 @@ export async function transcribe({
       const retried = attempts > 1 ? ' after one retry' : '';
       throw upstreamError(
         `Codex transcribe returned ${response.status}${retried} — ${describeBody(raw, contentType, revealBodies)}`,
-        describeUpstreamStatus(response.status, contentType),
+        describeUpstreamStatus(response.status, contentType, response.headers?.get?.('cf-mitigated')),
       );
     }
 

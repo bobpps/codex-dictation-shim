@@ -82,6 +82,45 @@ describe('the transcribe request', () => {
 });
 
 describe('when the endpoint refuses', () => {
+  it('identifies a Cloudflare challenge without exposing the response body', async () => {
+    await withServer(() => ({
+      status: 403,
+      contentType: 'text/html',
+      headers: { 'cf-mitigated': 'challenge' },
+      body: '<html>private challenge body</html>',
+    }), async (server) => {
+      await assert.rejects(
+        transcribe({ ...BASE, audio: await readFile(SAMPLE_WAV), url: server.url }),
+        (error) => {
+          assert.equal(error.status, 502);
+          assert.equal(error.code, 'codex_upstream');
+          assert.match(error.hint, /Cloudflare returned a browser challenge/);
+          assert.doesNotMatch(error.message + error.hint, /private challenge body|The token was rejected/);
+          return true;
+        },
+      );
+    });
+  });
+
+  for (const contentType of ['text/html; charset=UTF-8']) {
+    it(`does not misdiagnose a 403 ${contentType} as a rejected token`, async () => {
+      const body = contentType.startsWith('text/html') ? '<html>private response</html>' : { detail: 'private response' };
+      await withServer(() => ({ status: 403, body, contentType }), async (server) => {
+        await assert.rejects(
+          transcribe({ ...BASE, audio: await readFile(SAMPLE_WAV), url: server.url }),
+          (error) => {
+            assert.equal(error.status, 502);
+            assert.equal(error.code, 'codex_upstream');
+            assert.match(error.message, /returned 403/);
+            assert.doesNotMatch(error.message + error.hint, /private response|The token was rejected/);
+            assert.match(error.hint, contentType.startsWith('text/html') ? /HTML page/ : /account access/);
+            return true;
+          },
+        );
+      });
+    });
+  }
+
   it('turns 401 into an error that names the fix', async () => {
     await withServer(() => ({ status: 401, body: { detail: 'invalid token' } }), async (server) => {
       await assert.rejects(
